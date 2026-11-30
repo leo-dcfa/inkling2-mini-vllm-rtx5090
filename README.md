@@ -145,8 +145,7 @@ tools/kv-quality.py compare bf16 fp8
 ## Limits
 
 - **Context per request:** 131,072 tokens. vLLM's KV cache for this model holds ~186K tokens in the ~8.5 GiB that is
-  left, so a single 256K request does not fit with these flags. A long-context profile (one request, no image input,
-  more memory for the cache) is planned once it has been measured.
+  left, so a single 256K request does not fit with these flags.
 - **No DFlash2 drafter:** a separately trained DFlash2 drafter is reported to be accepted far more often than DSpark,
   but vLLM cannot run it for Inkling yet.
 - **vLLM nightly:** no release of vLLM serves Inkling 2 Mini yet (v0.34.0 does not). When one does, the recipe moves to it.
