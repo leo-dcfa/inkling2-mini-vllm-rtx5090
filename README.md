@@ -72,6 +72,33 @@ server unseen.
 `high` (the default when unset), `xhigh`, `max`, or a number from 0 to 0.99. Any other word gets HTTP 400. Even
 `none` still thinks a little.
 
+### The pi adapter (optional)
+
+[harness-hub/Inkling-2-Mini-pi-adapted](https://huggingface.co/harness-hub/Inkling-2-Mini-pi-adapted) is a LoRA
+adapter (rank 32, attention only) trained with RL for the [pi](https://pi.dev) coding agent at reasoning effort high.
+The recipe pins it at commit `14b5b5ad`, with both files' sha256s in [`ADAPTER_SHA256SUMS`](ADAPTER_SHA256SUMS). It is
+off unless you ask for it:
+
+```bash
+./fetch.sh adapter       # download its vllm/ folder (~50 MB) into ADAPTER_DIR, check both files
+./start.sh --adapter     # check them again, then serve inkling-pi beside inkling-2-mini
+./check.sh --adapter     # the smoke tests, against inkling-pi
+```
+
+`ADAPTER=on` in `.env` does the same as `--adapter` on every start. Clients pick the adapter by asking for the model
+`inkling-pi` (`ADAPTER_NAME`); `inkling-2-mini` stays the plain model. Its card says to use reasoning effort high only,
+and chat completions rather than the Responses API.
+
+| Flag | Why |
+| --- | --- |
+| `--enable-lora --max-lora-rank 32` | Turns on vLLM's LoRA support and sizes its buffers for an adapter of rank up to 32 (`ADAPTER_RANK`). |
+| `--lora-modules inkling-pi=/adapter` | Loads the adapter at start, from `ADAPTER_DIR` mounted read-only at `/adapter`. |
+
+What it costs on this card (same benchmark as [Performance](#performance), 2 runs each): with the adapter loaded, the
+base model decodes at ~219 tok/s for one request (228.5 without LoRA) and 4 requests are unchanged (~498 tok/s);
+requests to the adapter itself run at ~194–211 tok/s for one request and 359–445 tok/s for 4. Prompt processing is
+unchanged. The adapter's card reports ~40% fewer output tokens per solved task, which more than makes up for it.
+
 ## What makes it safe
 
 | What | How |
@@ -187,8 +214,9 @@ Put both in `recipe.env`, start it, run `./check.sh`, and re-measure before trus
 ```
 recipe.env    every setting, with what it does
 SHA256SUMS    the checkpoint's files and their sha256
+ADAPTER_SHA256SUMS   the pi adapter's two files and their sha256
 common.sh     reads the settings as data and checks them (used by the others)
-fetch.sh      download the checkpoint, check it
+fetch.sh      download the checkpoint (or the adapter), check it
 start.sh      check the key rule, the image and the weights, start the server, wait until it answers
 stop.sh       stop this recipe's container
 check.sh      smoke tests (tools/check.py, Python standard library only)

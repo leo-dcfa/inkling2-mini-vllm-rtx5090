@@ -7,7 +7,8 @@ die() { echo "error: $*" >&2; exit 1; }
 say() { echo "[$(basename "$0")] $*"; }
 
 KEYS=(IMAGE IMAGE_LAYERS_SHA256 MODEL_REPO MODEL_REV MODEL_DIR BIND PORT SERVED_NAME API_KEY_FILE NAME GPU RESTART
-      SHM_SIZE CACHE_DIR CONTEXT MAX_SEQS GPU_UTIL KV_DTYPE DRAFT_K DRAFT_SAMPLE)
+      SHM_SIZE CACHE_DIR CONTEXT MAX_SEQS GPU_UTIL KV_DTYPE DRAFT_K DRAFT_SAMPLE
+      ADAPTER ADAPTER_REPO ADAPTER_REV ADAPTER_DIR ADAPTER_NAME ADAPTER_RANK)
 
 # Say which settings your shell overrides, so an exported PORT or NAME from elsewhere can't change the recipe unseen.
 from_env=()
@@ -45,6 +46,13 @@ load recipe.env
 [[ $DRAFT_SAMPLE =~ ^(probabilistic|greedy)$ ]] || die "DRAFT_SAMPLE is probabilistic or greedy"
 [[ $NAME =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] || die "NAME is not a valid container name"
 [[ $SERVED_NAME =~ ^[a-zA-Z0-9][a-zA-Z0-9_.:-]*$ ]] || die "SERVED_NAME has characters a model id should not have"
+[[ $ADAPTER =~ ^(on|off)$ ]] || die "ADAPTER is on or off"
+[[ $ADAPTER_REV =~ ^[0-9a-f]{40}$ ]] || die "ADAPTER_REV must be a full 40-character commit"
+[[ $ADAPTER_REPO =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die "ADAPTER_REPO must be owner/name"
+[[ $ADAPTER_NAME =~ ^[a-zA-Z0-9][a-zA-Z0-9_.:-]*$ && $ADAPTER_NAME != "$SERVED_NAME" ]] \
+  || die "ADAPTER_NAME must be a model id other than SERVED_NAME"
+[[ $ADAPTER_RANK =~ ^[0-9]+$ ]] || die "ADAPTER_RANK must be a whole number"
+[[ $ADAPTER_DIR != *:* ]] || die "ADAPTER_DIR must not contain ':' (docker -v splits on it)"
 
 URL="http://127.0.0.1:$PORT"
 [[ $BIND == 127.0.0.1 || $BIND == 0.0.0.0 ]] || URL="http://$BIND:$PORT"

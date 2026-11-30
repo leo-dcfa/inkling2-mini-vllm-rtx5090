@@ -1,8 +1,14 @@
 #!/usr/bin/env bash
 # Start Inkling 2 Mini under vLLM in a container, after checking the image and the weights are the pinned ones.
 #   ./start.sh            start (replaces this recipe's container if it is running)
+#   ./start.sh --adapter  also serve the pi adapter (ADAPTER=on does the same); run ./fetch.sh adapter first
 #   DRY_RUN=1 ./start.sh  print the docker command and change nothing
 source "$(dirname "$0")/common.sh"
+case ${1:-} in
+  --adapter) ADAPTER=on ;;
+  '') ;;
+  *) die "usage: ./start.sh [--adapter]" ;;
+esac
 
 command -v docker >/dev/null || die "docker is not installed"
 [[ -f $MODEL_DIR/model-00001-of-00001.safetensors ]] || die "no weights in $MODEL_DIR: run ./fetch.sh first"
@@ -42,6 +48,20 @@ if [[ -z ${DRY_RUN:-} ]]; then   # checks skipped by a dry run
     ./fetch.sh check
     mkdir -p "$CACHE_DIR" && echo "$stamp" > "$stamp_file"
   fi
+
+  # 4. The adapter, if it is on: its files are the pinned ones.
+  if [[ $ADAPTER == on ]]; then
+    [[ -d $ADAPTER_DIR ]] || die "no adapter in $ADAPTER_DIR: run ./fetch.sh adapter first"
+    (cd "$ADAPTER_DIR" && sha256sum --quiet -c "$OLDPWD/ADAPTER_SHA256SUMS") \
+      || die "the adapter in $ADAPTER_DIR does not match ADAPTER_SHA256SUMS: run ./fetch.sh adapter"
+  fi
+fi
+
+# The adapter's mount and vLLM flags (none when it is off).
+adapter_mount=() adapter_args=()
+if [[ $ADAPTER == on ]]; then
+  adapter_mount=(-v "$ADAPTER_DIR:/adapter:ro")
+  adapter_args=(--enable-lora --max-lora-rank "$ADAPTER_RANK" --lora-modules "$ADAPTER_NAME=/adapter")
 fi
 
 jit=$CACHE_DIR/${IMAGE_LAYERS_SHA256:0:12}
@@ -54,6 +74,7 @@ cmd=(docker run -d --pull never --name "$NAME" --label "$LABEL" --restart "$REST
   -p "$BIND:$PORT:8000"
   -v "$MODEL_DIR:/model:ro"
   -v "$jit:/cache"
+  "${adapter_mount[@]}"
   -e HOME=/cache/home -e USER=vllm
   -e HF_HUB_OFFLINE=1 -e TRANSFORMERS_OFFLINE=1
   -e VLLM_NO_USAGE_STATS=1 -e DO_NOT_TRACK=1
@@ -64,13 +85,14 @@ cmd=(docker run -d --pull never --name "$NAME" --label "$LABEL" --restart "$REST
   --max-model-len "$CONTEXT" --max-num-seqs "$MAX_SEQS" --gpu-memory-utilization "$GPU_UTIL"
   --kv-cache-dtype "$KV_DTYPE" --enable-prefix-caching
   --reasoning-parser inkling --enable-auto-tool-choice --tool-call-parser inkling
+  "${adapter_args[@]}"
   --speculative-config
   "{\"method\":\"dspark\",\"num_speculative_tokens\":$DRAFT_K,\"draft_sample_method\":\"$DRAFT_SAMPLE\"}")
 
 if [[ -n ${DRY_RUN:-} ]]; then printf '%q ' "${cmd[@]}"; echo; exit 0; fi
 mkdir -p "$jit/home"
 
-# 4. Replace our own container; never one this recipe did not start.
+# 5. Replace our own container; never one this recipe did not start.
 if docker container inspect "$NAME" >/dev/null 2>&1; then
   [[ $(docker container inspect -f '{{index .Config.Labels "io.github.leo-dcfa.recipe"}}' "$NAME") \
        == "${LABEL#*=}" ]] \
@@ -82,10 +104,11 @@ fi
 "${cmd[@]}" >/dev/null
 say "started $NAME on $BIND:$PORT; waiting for it to load (follow: docker logs -f $NAME)"
 
-# 5. Wait until it answers, and stop at the first crash instead of letting it restart in a loop.
+# 6. Wait until it answers, and stop at the first crash instead of letting it restart in a loop.
 for _ in $(seq 1 180); do
   if curl -sf --max-time 3 "$URL/health" >/dev/null; then
-    say "ready: $URL/v1 (model $SERVED_NAME). Next: ./check.sh"; exit 0
+    also=; [[ $ADAPTER == off ]] || also=", adapter $ADAPTER_NAME"
+    say "ready: $URL/v1 (model $SERVED_NAME$also). Next: ./check.sh"; exit 0
   fi
   state=$(docker container inspect -f '{{.State.Running}} {{.RestartCount}}' "$NAME" 2>/dev/null || echo "gone 0")
   if [[ $state != "true 0" ]]; then
