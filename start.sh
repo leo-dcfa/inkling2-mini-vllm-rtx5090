@@ -24,7 +24,7 @@ if [[ -z ${DRY_RUN:-} ]]; then   # checks skipped by a dry run
   # 2. The image: pull it by digest if it is missing, then prove its layers are the pinned build's.
   if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
     [[ $IMAGE == *@sha256:* ]] || die "$IMAGE is not here and is not a digest to pull"
-    say "pulling $IMAGE (~52 GB)"
+    say "pulling $IMAGE (~10 GB download, 36 GB on disk)"
     docker pull "$IMAGE"
   fi
   layers=$(docker image inspect --format '{{range .RootFS.Layers}}{{println .}}{{end}}' "$IMAGE" | grep . \

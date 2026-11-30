@@ -12,15 +12,18 @@ unless you add a key, and explains every setting.
 - **Model:** `thinkingmachines/Inkling-2-Mini` at commit `b85c3cfa`, Apache-2.0. A 26.4B looped mixture of experts
   with 3.4B parameters active per token. Its routed experts come quantized by the publisher: NVFP4 in layers 0–19 and
   MXFP8 in layers 20–23. The weights are ~20 GB, including the 0.6 GB drafter.
-- **Engine:** vLLM nightly at commit `647a768` (2026-11-22), the first build that serves Inkling 2 Mini, pinned by
-  image digest.
+- **Engine:** vLLM nightly at commit `87d2ad0` (2026-11-29), pinned by image digest. The first build to serve
+  Inkling 2 Mini was `647a768` (2026-11-22). This one adds three Inkling fixes from upstream: prefill reading the
+  conv cache in tiles that end in padding ([#70246](https://github.com/vllm-project/vllm/pull/70246)), long streamed
+  tool arguments no longer re-parsed ([#69297](https://github.com/vllm-project/vllm/pull/69297)), and no Triton
+  recompiles in prefill ([#69452](https://github.com/vllm-project/vllm/pull/69452)).
 - **Defaults:** up to 4 requests at once, 131,072 tokens per request, an fp8 KV cache, and DSpark drafting 7 tokens at
   a time.
 
 ## Quick start
 
-Requirements: Linux x86_64, an RTX 5090, Docker with the NVIDIA Container Toolkit, curl, sha256sum, ~75 GB of disk
-(52 GB image + 20 GB weights).
+Requirements: Linux x86_64, an RTX 5090, Docker with the NVIDIA Container Toolkit, curl, sha256sum, ~60 GB of disk
+(a 10 GB download that takes 36 GB unpacked, plus 20 GB of weights).
 
 ```bash
 git clone https://github.com/leo-dcfa/inkling2-mini-vllm-rtx5090.git
@@ -87,9 +90,11 @@ start there, so later starts take ~20 s instead of ~2 minutes. Each image build 
 
 ## Performance
 
-These were measured on 2026-11-24 with the same image, weights and vLLM flags in this homelab's earlier launcher,
-which ran the container as root with the host's shared memory. They will be re-measured with this recipe's locked-down
-container before its first release.
+These were measured on 2026-11-24 with the same weights and vLLM flags in this homelab's earlier launcher, which ran
+the container as root with the host's shared memory, on the earlier `647a768` build. An A/B of the two builds on the
+same card (2026-11-30) found one request unchanged (228.4 vs 228.6 tok/s) and 4 streams slightly faster on `87d2ad0`
+(median 513 vs 494 tok/s). Everything here will be re-measured with this recipe's locked-down container before its
+first release.
 
 | What | Result | How |
 | --- | ---: | --- |
