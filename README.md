@@ -90,23 +90,57 @@ start there, so later starts take ~20 s instead of ~2 minutes. Each image build 
 
 ## Performance
 
-These were measured on 2026-11-24 with the same weights and vLLM flags in this homelab's earlier launcher, which ran
-the container as root with the host's shared memory, on the earlier `647a768` build. An A/B of the two builds on the
-same card (2026-11-30) found one request unchanged (228.4 vs 228.6 tok/s) and 4 streams slightly faster on `87d2ad0`
-(median 513 vs 494 tok/s). Everything here will be re-measured with this recipe's locked-down container before its
-first release.
+Measured on 2026-11-30 with this recipe as committed: the `87d2ad0` build in the locked-down container, on one RTX
+5090. The tool is a standard-library benchmark for any OpenAI-compatible server: a fixed prompt panel, temperature
+1.0 (the model's default), thinking on (effort unset = high), token counts from the server's usage stats.
 
 | What | Result | How |
 | --- | ---: | --- |
-| Decode, one request | 228.6 tok/s | 512-token replies to a prompt panel, temperature 0.6, thinking on, median of 6 |
+| Decode, one request | 228.5 tok/s | 512-token replies, median of 6, first run after a start |
 | Drafts accepted per step | 2.39 | same run (from vLLM's metrics) |
-| Decode, 4 requests | 299–348 tok/s total | same panel |
-| Prompt processing, 4K tokens | ~15.8K tok/s | first request after a start, compile cache warm |
-| Start, compile cache warm | 19 s | `docker run` to ready |
+| Decode, 4 requests | 496 tok/s total | 4 × 512-token replies at once, median of 8 rounds |
+| Prompt processing | 15.7–16.1K tok/s at 4K tokens, 14.7K at 32K | cold prompts, kernels already compiled |
+| Start | 20 s | `./start.sh` to ready, compile cache warm |
+| First start | 124 s | including the full weights check and an empty compile cache |
+
+The single-request figure is the same as the earlier root launcher's (228.6 tok/s on `647a768`), so the container's
+limits cost nothing measurable. Reruns on a server that has already answered the panel sample other tokens and land
+between 218 and 234 tok/s. The first prompt of each new length is slow (748 tok/s at 4K) while Triton compiles its
+kernels into the compile cache. That happens once per image.
 
 One request is at the card's limit: each verify step reads ~17.9 GB, and 1,687 GB/s of measured memory bandwidth
 allows ~94 steps a second, while the run made ~96. Going faster needs a drafter whose guesses are accepted more
 often, not more tuning of this one.
+
+### What the fp8 KV cache costs
+
+Measured on 2026-11-30 against the same server with a bf16 KV cache (`KV_DTYPE=auto CONTEXT=65536`), everything else
+the same. Each setting was also run twice against itself, and those repeats were identical, so the differences below
+come from the cache's precision alone.
+
+| Test | fp8 against bf16 |
+| --- | --- |
+| Same next token, fed the same text (2.6K / 21K / 32K / 58K-token documents) | 99.9% / 98.8% / 97.9% / 97.8% of positions |
+| Mean KL divergence over the top 5 tokens | 0.002–0.009 nats; on the 58K document, 0.0005–0.02 per 8K block, with no steady rise |
+| 20 greedy replies (thinking on, effort low) | all 20 worded differently after the first ~14% of the text; the four with one right answer (time, percentage, equation, area) were right in both |
+| A passphrase hidden at 10%, 50% and 90% of ~58K tokens | found at every depth in both |
+
+So fp8 changes which words the model picks about once in 50 tokens, enough that long replies drift apart, without
+any sign of wrong answers or lost long-context recall in these tests. In return it doubles the context: bf16 holds
+83,028 tokens of KV cache at these settings, against 186,206 with fp8. If exact bf16 behaviour matters more than
+context, set `KV_DTYPE=auto` and `CONTEXT=65536`.
+
+To repeat it on your machine, with the server running on fp8 and then restarted on bf16:
+
+```bash
+export MODEL_DIR=…                      # as in your .env, for the model card it reads
+tools/kv-quality.py docs                # the four fixed documents, built from local files
+tools/kv-quality.py collect fp8 && tools/kv-quality.py greedy fp8 && tools/kv-quality.py noise fp8
+KV_DTYPE=auto CONTEXT=65536 ./start.sh
+tools/kv-quality.py collect bf16
+tools/kv-quality.py compare bf16 fp8
+./start.sh                              # back to the defaults
+```
 
 ## Limits
 
@@ -159,6 +193,7 @@ fetch.sh      download the checkpoint, check it
 start.sh      check the key rule, the image and the weights, start the server, wait until it answers
 stop.sh       stop this recipe's container
 check.sh      smoke tests (tools/check.py, Python standard library only)
+tools/kv-quality.py   the fp8-against-bf16 KV cache comparison behind the README's table
 ```
 
 ## License
